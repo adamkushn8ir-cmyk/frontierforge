@@ -4,7 +4,7 @@
 
 **Train your own language model from nothing, on your own text, then use it like any other. Written in C#.**
 
-<img src="docs/images/writing.webp" alt="Typing ROMEO: into the FrontierForge page and pressing Continue. The model writes a speech, then lines for Buckingham and King Edward IV, 260 pieces in under a second" width="100%">
+<img src="docs/images/writing.webp" alt="Typing ROMEO: into the FrontierForge page and pressing Continue. The model writes a speech for Romeo, then lines for Sicinius, 200 pieces in under half a second" width="100%">
 
 That is a model with 1.9 million parameters, writing in the browser. It started as random numbers, read one megabyte of Shakespeare for 40 minutes on two CPU cores, and learned what a play looks like: a name in capitals, a colon, lines of about the right length.
 
@@ -60,7 +60,7 @@ New to all this? The [step-by-step guide](docs/MAC-GUIDE.md) starts from install
 
 `report` writes this page for any run. The two lines are the point of it.
 
-The orange line is error on the text the model trains on. It keeps falling, because a model can always memorise. The blue line is error on the last 5% of the plays, which it never trains on. That one levels off at step 2,000: from there the model is learning the plays by heart, not learning to write. The checkpoint from step 2,000 is the one that was kept.
+The green line is error on the text the model trains on. It keeps falling, because a model can always memorise. The blue line is error on the last 5% of the plays, which it never trains on. That one levels off at step 2,000: from there the model is learning the plays by heart, not learning to write. The checkpoint from step 2,000 is the one that was kept.
 
 ## What is in it
 
@@ -155,3 +155,9 @@ Keep `serve` on your own computer, or start it with `--api-key` and a long rando
 The Shakespeare text is in the public domain and is fetched by the script, not stored here.
 
 [MIT licence](LICENSE.txt). Third-party notices are in [NOTICE.txt](NOTICE.txt).
+
+The typefaces are Figtree, Barlow Condensed and Geist Mono, each under the SIL Open Font License: [FONTS.txt](FONTS.txt).
+
+---
+
+<sub>More of my projects, all built to the same look: [Nightshift](https://github.com/adamkushn8ir-cmyk/nightshift) · [Lodestone](https://github.com/adamkushn8ir-cmyk/lodestone) · [Yardstick](https://github.com/adamkushn8ir-cmyk/yardstick) · [Offline Chatbot](https://github.com/adamkushn8ir-cmyk/offline-chatbot) · [Tidemark](https://github.com/adamkushn8ir-cmyk/tidemark) · [Baseline Studio](https://github.com/adamkushn8ir-cmyk/baseline-studio)</sub>

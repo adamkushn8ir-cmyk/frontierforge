@@ -53,6 +53,8 @@ public sealed class TrainingTests
         var page = File.ReadAllText(RunReport.Write(result.RunDirectory));
         Assert.Contains("<polyline", page);
         Assert.Contains("step 60", page);
+        Assert.Contains("--surface-1:#071d16", page);
+        Assert.DoesNotContain("/*! house.css */", page);
     }
 
     [Fact]

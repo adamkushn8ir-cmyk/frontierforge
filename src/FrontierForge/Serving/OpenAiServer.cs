@@ -263,7 +263,7 @@ public sealed class OpenAiServer(TextGenerator generator, string modelName, stri
         using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream("FrontierForge.Serving.Page.html")
             ?? throw new InvalidOperationException("The built-in page is missing from this build.");
         using var reader = new StreamReader(stream, Encoding.UTF8);
-        return reader.ReadToEnd();
+        return Style.HouseStyle.Apply(reader.ReadToEnd());
     });
 
     private sealed class ApiException(int status, string code, string message) : Exception(message)

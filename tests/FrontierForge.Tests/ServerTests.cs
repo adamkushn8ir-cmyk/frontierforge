@@ -129,7 +129,10 @@ public sealed class ServerTests : IAsyncLifetime
         var page = await _client.GetAsync("");
         var missing = await _client.GetAsync("v1/nothing-here");
 
-        Assert.Contains("<title>FrontierForge</title>", await page.Content.ReadAsStringAsync());
+        var html = await page.Content.ReadAsStringAsync();
+        Assert.Contains("<title>FrontierForge</title>", html);
+        Assert.Contains("--surface-1:#071d16", html);
+        Assert.DoesNotContain("/*! house.css */", html);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
 }

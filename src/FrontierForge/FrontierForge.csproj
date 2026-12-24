@@ -32,6 +32,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Serving/Page.html" LogicalName="FrontierForge.Serving.Page.html" />
+    <EmbeddedResource Include="Style/house.css" LogicalName="FrontierForge.Style.house.css" />
     <InternalsVisibleTo Include="FrontierForge.Tests" />
   </ItemGroup>
 
