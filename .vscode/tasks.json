@@ -1,0 +1,38 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "FrontierForge: Build",
+      "type": "process",
+      "command": "dotnet",
+      "args": [
+        "build",
+        "${workspaceFolder}/FrontierForge.sln"
+      ],
+      "problemMatcher": "$msCompile",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      }
+    },
+    {
+      "label": "FrontierForge: Check Setup",
+      "type": "process",
+      "command": "dotnet",
+      "args": [
+        "run",
+        "--project",
+        "${workspaceFolder}/src/FrontierForge",
+        "--",
+        "doctor"
+      ],
+      "problemMatcher": []
+    },
+    {
+      "label": "FrontierForge: Run Mac Demo",
+      "type": "process",
+      "command": "${workspaceFolder}/scripts/run-mac-demo.sh",
+      "problemMatcher": []
+    }
+  ]
+}

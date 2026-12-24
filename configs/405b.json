@@ -1,0 +1,46 @@
+{
+  "model": {
+    "name": "frontierforge-405b",
+    "vocabSize": 259,
+    "contextLength": 16384,
+    "layers": 126,
+    "heads": 128,
+    "embeddingSize": 16384,
+    "mlpMultiplier": 4,
+    "dropout": 0.0,
+    "tieEmbeddings": true
+  },
+  "training": {
+    "device": "auto",
+    "seed": 1337,
+    "steps": 100000,
+    "microBatchSize": 1,
+    "gradientAccumulationSteps": 512,
+    "learningRate": 8e-05,
+    "minLearningRate": 8.000000000000001e-06,
+    "warmupSteps": 200,
+    "weightDecay": 0.1,
+    "gradientClip": 1.0,
+    "logEvery": 10,
+    "saveEvery": 1000,
+    "checkpointDirectory": "checkpoints",
+    "resumeCheckpoint": null
+  },
+  "data": {
+    "shardDirectory": "data/shards",
+    "tokensPerShard": 10000000,
+    "extensions": [
+      ".txt",
+      ".md",
+      ".jsonl",
+      ".csv"
+    ]
+  },
+  "cluster": {
+    "backend": "none",
+    "synchronizationDirectory": "distributed-sync",
+    "barrierTimeoutSeconds": 3600,
+    "tensorParallelSize": 1,
+    "pipelineParallelSize": 1
+  }
+}

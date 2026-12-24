@@ -1,0 +1,4 @@
+FrontierForge uses TorchSharp and LibTorch, which are fetched through NuGet and are not part of this
+repository. They keep their own licences: review them before redistributing a build.
+
+The project's own source is under the licence in LICENSE.txt.

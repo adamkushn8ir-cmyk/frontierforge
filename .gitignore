@@ -1,0 +1,11 @@
+bin/
+obj/
+.vs/
+checkpoints/*.dat
+checkpoints/*.json
+data/shards/*.bin
+data/shards/manifest.json
+distributed-sync/
+
+.DS_Store
+TestResults/

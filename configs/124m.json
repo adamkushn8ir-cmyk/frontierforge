@@ -1,0 +1,46 @@
+{
+  "model": {
+    "name": "frontierforge-124m",
+    "vocabSize": 259,
+    "contextLength": 1024,
+    "layers": 16,
+    "heads": 16,
+    "embeddingSize": 800,
+    "mlpMultiplier": 4,
+    "dropout": 0.0,
+    "tieEmbeddings": true
+  },
+  "training": {
+    "device": "auto",
+    "seed": 1337,
+    "steps": 100000,
+    "microBatchSize": 4,
+    "gradientAccumulationSteps": 8,
+    "learningRate": 0.0006,
+    "minLearningRate": 5.9999999999999995e-05,
+    "warmupSteps": 200,
+    "weightDecay": 0.1,
+    "gradientClip": 1.0,
+    "logEvery": 10,
+    "saveEvery": 1000,
+    "checkpointDirectory": "checkpoints",
+    "resumeCheckpoint": null
+  },
+  "data": {
+    "shardDirectory": "data/shards",
+    "tokensPerShard": 10000000,
+    "extensions": [
+      ".txt",
+      ".md",
+      ".jsonl",
+      ".csv"
+    ]
+  },
+  "cluster": {
+    "backend": "none",
+    "synchronizationDirectory": "distributed-sync",
+    "barrierTimeoutSeconds": 3600,
+    "tensorParallelSize": 1,
+    "pipelineParallelSize": 1
+  }
+}

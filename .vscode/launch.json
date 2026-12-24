@@ -1,0 +1,18 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "FrontierForge: Doctor",
+      "type": "coreclr",
+      "request": "launch",
+      "preLaunchTask": "FrontierForge: Build",
+      "program": "${workspaceFolder}/src/FrontierForge/bin/Debug/net10.0/FrontierForge.dll",
+      "args": [
+        "doctor"
+      ],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal",
+      "stopAtEntry": false
+    }
+  ]
+}
