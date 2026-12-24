@@ -1,7 +1,7 @@
 {
   "model": {
     "name": "frontierforge-124m",
-    "vocabSize": 259,
+    "vocabSize": 32000,
     "contextLength": 1024,
     "layers": 16,
     "heads": 16,
@@ -9,6 +9,9 @@
     "mlpMultiplier": 4,
     "dropout": 0.0,
     "tieEmbeddings": true
+  },
+  "tokenizer": {
+    "kind": "bpe"
   },
   "training": {
     "device": "auto",
@@ -23,8 +26,7 @@
     "gradientClip": 1.0,
     "logEvery": 10,
     "saveEvery": 1000,
-    "checkpointDirectory": "checkpoints",
-    "resumeCheckpoint": null
+    "checkpointDirectory": "checkpoints"
   },
   "data": {
     "shardDirectory": "data/shards",

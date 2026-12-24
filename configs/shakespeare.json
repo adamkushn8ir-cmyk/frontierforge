@@ -1,0 +1,53 @@
+{
+  "model": {
+    "name": "shakespeare",
+    "vocabSize": 512,
+    "contextLength": 128,
+    "layers": 4,
+    "heads": 6,
+    "embeddingSize": 192,
+    "mlpMultiplier": 4,
+    "dropout": 0.2,
+    "tieEmbeddings": true
+  },
+  "tokenizer": {
+    "kind": "bpe"
+  },
+  "training": {
+    "device": "auto",
+    "seed": 1337,
+    "steps": 4000,
+    "microBatchSize": 32,
+    "gradientAccumulationSteps": 1,
+    "learningRate": 0.001,
+    "minLearningRate": 0.0001,
+    "warmupSteps": 100,
+    "weightDecay": 0.1,
+    "gradientClip": 1.0,
+    "logEvery": 50,
+    "saveEvery": 500,
+    "evaluateEvery": 250,
+    "evaluationBatches": 8,
+    "samplePrompt": "ROMEO:",
+    "sampleTokens": 60,
+    "checkpointDirectory": "checkpoints"
+  },
+  "data": {
+    "shardDirectory": "data/shards/shakespeare",
+    "tokensPerShard": 10000000,
+    "extensions": [
+      ".txt",
+      ".md",
+      ".jsonl",
+      ".csv"
+    ],
+    "validationFraction": 0.05
+  },
+  "cluster": {
+    "backend": "none",
+    "synchronizationDirectory": "distributed-sync",
+    "barrierTimeoutSeconds": 3600,
+    "tensorParallelSize": 1,
+    "pipelineParallelSize": 1
+  }
+}

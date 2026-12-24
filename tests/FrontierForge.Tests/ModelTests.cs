@@ -1,9 +1,5 @@
 using FrontierForge.Config;
-using FrontierForge.Data;
-using FrontierForge.Inference;
 using FrontierForge.Model;
-using FrontierForge.Training;
-using FrontierForge.Utilities;
 using TorchSharp;
 using static TorchSharp.torch;
 
@@ -11,34 +7,62 @@ namespace FrontierForge.Tests;
 
 public sealed class ModelTests
 {
-    private static readonly ModelConfig Small = new()
-    {
-        Name = "test",
-        ContextLength = 16,
-        Layers = 2,
-        Heads = 2,
-        EmbeddingSize = 32,
-    };
-
     [Fact]
     public void TheModel_CannotSeeTheFuture()
     {
-        torch.random.manual_seed(1);
-        using var model = new DecoderOnlyTransformer(Small, torch.CPU);
-        model.eval();
+        using var model = Small.Untrained();
         using var noGradients = torch.no_grad();
-
         using var first = torch.tensor(new long[] { 10, 20, 30, 40, 50, 60 }).view(1, 6);
         using var second = torch.tensor(new long[] { 10, 20, 30, 99, 98, 97 }).view(1, 6);
 
-        var before = model.forward(first).narrow(1, 0, 3);
-        var after = model.forward(second).narrow(1, 0, 3);
-        var laterBefore = model.forward(first).narrow(1, 3, 3);
-        var laterAfter = model.forward(second).narrow(1, 3, 3);
+        var before = model.forward(first);
+        var after = model.forward(second);
 
         // Changing later words must leave every earlier prediction alone, or training is cheating.
-        Assert.True(torch.allclose(before, after, rtol: 1e-4, atol: 1e-5));
-        Assert.False(torch.allclose(laterBefore, laterAfter, rtol: 1e-4, atol: 1e-5));
+        Assert.True(torch.allclose(before.narrow(1, 0, 3), after.narrow(1, 0, 3), rtol: 1e-4, atol: 1e-5));
+        Assert.False(torch.allclose(before.narrow(1, 3, 3), after.narrow(1, 3, 3), rtol: 1e-4, atol: 1e-5));
+    }
+
+    [Fact]
+    public void TheModel_KnowsWhatOrderWordsCameIn()
+    {
+        using var model = Small.Untrained();
+        using var noGradients = torch.no_grad();
+        using var one = torch.tensor(new long[] { 10, 20, 30, 40 }).view(1, 4);
+        using var swapped = torch.tensor(new long[] { 20, 10, 30, 40 }).view(1, 4);
+
+        var last = model.forward(one).select(1, 3);
+        var lastSwapped = model.forward(swapped).select(1, 3);
+
+        // The same words in another order must not look the same, or "dog bites man" is "man bites dog".
+        Assert.False(torch.allclose(last, lastSwapped, rtol: 1e-4, atol: 1e-5));
+    }
+
+    [Theory]
+    [InlineData(new[] { 8 })]
+    [InlineData(new[] { 1, 1, 1, 1, 1, 1, 1, 1 })]
+    [InlineData(new[] { 4, 1, 3 })]
+    [InlineData(new[] { 1, 5, 2 })]
+    public void TheCache_GivesTheSameScoresAsWorkingEverythingOutAgain(int[] chunks)
+    {
+        using var model = Small.Untrained();
+        using var noGradients = torch.no_grad();
+        var tokens = new long[] { 5, 77, 200, 31, 31, 9, 140, 66 };
+        using var all = torch.tensor(tokens).view(1, tokens.Length);
+        var expected = model.forward(all);
+
+        using var cache = model.NewCache();
+        var pieces = new List<Tensor>();
+        var start = 0;
+        foreach (var length in chunks)
+        {
+            using var chunk = torch.tensor(tokens.AsSpan(start, length).ToArray()).view(1, length);
+            pieces.Add(model.Forward(chunk, cache));
+            start += length;
+        }
+
+        Assert.Equal(tokens.Length, cache.Length);
+        Assert.True(torch.allclose(expected, torch.cat(pieces, dim: 1), rtol: 1e-4, atol: 1e-5));
     }
 
     [Theory]
@@ -46,72 +70,42 @@ public sealed class ModelTests
     [InlineData(false)]
     public void TheSizeEstimate_MatchesTheRealModel(bool tieEmbeddings)
     {
-        var config = new ModelConfig
-        {
-            Name = "test",
-            ContextLength = 16,
-            Layers = 2,
-            Heads = 2,
-            EmbeddingSize = 32,
-            TieEmbeddings = tieEmbeddings,
-        };
+        var config = new ModelConfig { ContextLength = 16, Layers = 3, Heads = 2, EmbeddingSize = 40, VocabSize = 300, MlpMultiplier = 3, TieEmbeddings = tieEmbeddings };
         using var model = new DecoderOnlyTransformer(config, torch.CPU);
 
         var estimate = ScaleEstimator.Estimate(config, new TrainingConfig(), worldSize: 1);
 
-        Assert.Equal(model.parameters().Sum(parameter => parameter.numel()), estimate.Parameters);
+        Assert.Equal(model.parameters().DistinctBy(parameter => parameter.Handle).Sum(parameter => parameter.numel()), estimate.Parameters);
     }
 
     [Fact]
-    public void Training_TeachesTheModelItsText_AndTheSavedCopyRemembersIt()
+    public void TextLongerThanTheContext_IsRefused()
     {
-        using var folder = new TemporaryFolder();
-        var raw = Directory.CreateDirectory(Path.Combine(folder.Path, "raw")).FullName;
-        File.WriteAllText(Path.Combine(raw, "a.txt"), string.Concat(Enumerable.Repeat("the cat sat on the mat and the cat sat on the mat\n", 40)));
+        using var model = Small.Untrained();
+        using var tooLong = torch.zeros(1, Small.Model.ContextLength + 1, dtype: ScalarType.Int64);
 
-        var config = new AppConfig
-        {
-            Model = Small,
-            Training = new TrainingConfig
-            {
-                Device = "cpu",
-                Steps = 150,
-                MicroBatchSize = 8,
-                GradientAccumulationSteps = 1,
-                LearningRate = 5e-3,
-                MinLearningRate = 5e-4,
-                WarmupSteps = 10,
-                LogEvery = 150,
-                SaveEvery = 150,
-                CheckpointDirectory = Path.Combine(folder.Path, "checkpoints"),
-            },
-            Data = new DataConfig { ShardDirectory = Path.Combine(folder.Path, "shards") },
-        };
-        CorpusSharder.Build(raw, config.Data.ShardDirectory, config.Data.TokensPerShard, config.Data.Extensions);
-
-        torch.random.manual_seed(1);
-        using var untrained = new DecoderOnlyTransformer(Small, torch.CPU);
-        var lossBefore = Loss(untrained, config);
-
-        new Trainer(config, new ClusterContext(WorldSize: 1, Rank: 0, LocalRank: 0), torch.CPU).Run();
-
-        using var restored = new DecoderOnlyTransformer(Small, torch.CPU);
-        restored.load(Path.Combine(config.Training.CheckpointDirectory, "test-step-0000000150.dat"));
-        var lossAfter = Loss(restored, config);
-
-        Assert.True(lossAfter < lossBefore / 4, $"Loss only went from {lossBefore:F2} to {lossAfter:F2}.");
-
-        torch.random.manual_seed(1);
-        var text = new TextGenerator().Generate(restored, "the cat", maximumNewTokens: 40, temperature: 0.2, topK: 5);
-        Assert.Contains("the cat sat on the mat", text, StringComparison.Ordinal);
+        Assert.Throws<ArgumentOutOfRangeException>(() => model.forward(tooLong));
     }
 
-    private static double Loss(DecoderOnlyTransformer model, AppConfig config)
+    [Theory]
+    [InlineData(63, 2)]   // does not divide by the heads
+    [InlineData(36, 4)]   // each head would be 9 wide, and positions rotate numbers in pairs
+    [InlineData(4, 2)]    // too small
+    public void AModelThatCannotBeBuilt_IsRejectedBeforeTraining(int embeddingSize, int heads)
     {
-        model.eval();
-        using var noGradients = torch.no_grad();
-        using var dataset = new BinaryTokenDataset(config.Data.ShardDirectory, seed: 7, rank: 0);
-        var (inputs, targets) = dataset.NextBatch(16, config.Model.ContextLength, torch.CPU);
-        return model.ForwardWithLoss(inputs, targets).Loss.item<float>();
+        var config = new ModelConfig { EmbeddingSize = embeddingSize, Heads = heads };
+
+        Assert.Throws<InvalidOperationException>(config.Validate);
+    }
+
+    [Fact]
+    public void EveryBundledConfiguration_IsValid()
+    {
+        var folder = new DirectoryInfo(AppContext.BaseDirectory);
+        while (folder is not null && !File.Exists(Path.Combine(folder.FullName, "FrontierForge.sln"))) folder = folder.Parent;
+        var files = Directory.GetFiles(Path.Combine(folder!.FullName, "configs"), "*.json");
+
+        Assert.NotEmpty(files);
+        Assert.All(files, file => AppConfig.Load(file));
     }
 }

@@ -7,16 +7,23 @@ namespace FrontierForge.Training;
 
 public interface IGradientReducer
 {
+    /// <summary>Replaces this process's gradients with the average across every process.</summary>
     void Reduce(IReadOnlyList<Parameter> parameters, int step);
+
+    /// <summary>Checks, once training is over, that every process ended with the same weights.</summary>
+    void ConfirmAllAgree(string fingerprint);
 }
 
 public sealed class NoOpGradientReducer : IGradientReducer
 {
     public void Reduce(IReadOnlyList<Parameter> parameters, int step) { }
+    public void ConfirmAllAgree(string fingerprint) { }
 }
 
-// Correctness-oriented distributed data parallel reducer. It uses a shared directory as a barrier and transport.
-// It is intentionally slow and exists so the C# project can run without a native NCCL binding.
+/// <summary>
+/// Shares gradients between processes through files in a folder they can all reach. It is slow on
+/// purpose: it shows how data-parallel training stays in step without needing a GPU cluster to run.
+/// </summary>
 public sealed class FileSystemGradientReducer : IGradientReducer
 {
     private readonly string _root;
@@ -60,6 +67,18 @@ public sealed class FileSystemGradientReducer : IGradientReducer
         }
     }
 
+    public void ConfirmAllAgree(string fingerprint)
+    {
+        string PathFor(int rank) => Path.Combine(_root, $"final-r-{rank:D5}.txt");
+        File.WriteAllText(PathFor(_cluster.Rank) + ".tmp", fingerprint);
+        File.Move(PathFor(_cluster.Rank) + ".tmp", PathFor(_cluster.Rank), overwrite: true);
+        WaitFor(() => Enumerable.Range(0, _cluster.WorldSize).All(rank => File.Exists(PathFor(rank))), "every process to finish");
+
+        var different = Enumerable.Range(0, _cluster.WorldSize).Where(rank => File.ReadAllText(PathFor(rank)) != fingerprint).ToArray();
+        if (different.Length > 0)
+            throw new InvalidOperationException($"Process {_cluster.Rank} ended with different weights from process {string.Join(", ", different)}. The processes drifted apart, so this run cannot be trusted.");
+    }
+
     private void ReduceTensor(string stepDirectory, int parameterIndex, Tensor gradient)
     {
         using var scope = torch.NewDisposeScope();
@@ -101,7 +120,7 @@ public sealed class FileSystemGradientReducer : IGradientReducer
         while (!condition())
         {
             if (DateTime.UtcNow >= deadline) throw new TimeoutException($"Timed out waiting for {description}.");
-            Thread.Sleep(100);
+            Thread.Sleep(5);
         }
     }
 

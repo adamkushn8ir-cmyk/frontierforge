@@ -1,11 +1,11 @@
 bin/
 obj/
 .vs/
-checkpoints/*.dat
-checkpoints/*.json
-data/shards/*.bin
-data/shards/manifest.json
-distributed-sync/
-
-.DS_Store
 TestResults/
+.DS_Store
+
+# Made by running the tool: prepared data, training runs, and downloaded text.
+checkpoints/
+data/shards/
+data/raw/shakespeare/
+distributed-sync/

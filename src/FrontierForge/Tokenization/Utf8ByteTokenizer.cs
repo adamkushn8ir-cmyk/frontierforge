@@ -1,30 +1,26 @@
 using System.Text;
+using FrontierForge.Config;
 
 namespace FrontierForge.Tokenization;
 
-public sealed class Utf8ByteTokenizer
+/// <summary>One token per byte. Nothing to train, and every language works.</summary>
+public sealed class Utf8ByteTokenizer : ITokenizer
 {
-    public const int ByteTokenCount = 256;
-    public const int BosToken = 256;
-    public const int EosToken = 257;
-    public const int PadToken = 258;
-    public const int VocabularySize = 259;
+    private static readonly byte[] Bytes = Enumerable.Range(0, SpecialTokens.ByteCount).Select(value => (byte)value).ToArray();
 
-    public long[] Encode(string text, bool addBos = false, bool addEos = false)
+    public TokenizerKind Kind => TokenizerKind.Bytes;
+    public int VocabularySize => SpecialTokens.FirstMergedToken;
+
+    public int[] Encode(string text)
     {
         var bytes = Encoding.UTF8.GetBytes(text);
-        var extra = (addBos ? 1 : 0) + (addEos ? 1 : 0);
-        var tokens = new long[bytes.Length + extra];
-        var offset = 0;
-        if (addBos) tokens[offset++] = BosToken;
-        foreach (var value in bytes) tokens[offset++] = value;
-        if (addEos) tokens[offset] = EosToken;
+        var tokens = new int[bytes.Length];
+        for (var index = 0; index < bytes.Length; index++) tokens[index] = bytes[index];
         return tokens;
     }
 
-    public string Decode(IEnumerable<long> tokens)
-    {
-        var bytes = tokens.Where(t => t is >= 0 and < ByteTokenCount).Select(t => (byte)t).ToArray();
-        return Encoding.UTF8.GetString(bytes);
-    }
+    public ReadOnlySpan<byte> BytesOf(int token) =>
+        token is >= 0 and < SpecialTokens.ByteCount ? Bytes.AsSpan(token, 1) : [];
+
+    public void Save(string path) => File.WriteAllText(path, """{ "kind": "bytes" }""");
 }

@@ -10,6 +10,9 @@
     "dropout": 0.0,
     "tieEmbeddings": true
   },
+  "tokenizer": {
+    "kind": "bytes"
+  },
   "training": {
     "device": "auto",
     "seed": 1337,
@@ -23,8 +26,7 @@
     "gradientClip": 1.0,
     "logEvery": 10,
     "saveEvery": 500,
-    "checkpointDirectory": "checkpoints",
-    "resumeCheckpoint": null
+    "checkpointDirectory": "checkpoints"
   },
   "data": {
     "shardDirectory": "data/shards",

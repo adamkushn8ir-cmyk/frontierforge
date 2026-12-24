@@ -96,14 +96,29 @@ Run:
 ./scripts/run-mac-demo.sh
 ```
 
-The helper performs four jobs:
+The helper performs three jobs:
 
-1. Reads the sample text in `data/raw`.
-2. Turns the text into training data.
-3. Trains a very small model for 600 steps.
-4. Asks the new model to continue the words `Once upon a time`.
+1. Turns the sample text in `data/raw` into training data.
+2. Trains a very small model for 600 steps.
+3. Asks the new model to continue the words `Once upon a time`.
 
 The answer will be readable but muddled. That is normal: the demo has read seven very short stories, so it mostly remembers them and mixes them up.
+
+## Try a model that is already trained
+
+The repository includes a model trained on Shakespeare's plays, so you can try one without training anything.
+
+```bash
+dotnet run --project src/FrontierForge -- serve --model models/shakespeare
+```
+
+Then open this address in a browser, type the start of a line, and press **Continue**:
+
+```text
+http://localhost:5050
+```
+
+Press Control and C in the Terminal to stop it.
 
 ## Use your own training text
 
@@ -143,13 +158,31 @@ dotnet run --project src/FrontierForge -- train \
 
 ```bash
 dotnet run --project src/FrontierForge -- generate \
-  --config configs/mac-demo.json \
-  --checkpoint checkpoints/frontierforge-mac-demo-step-0000000600.dat \
+  --model checkpoints/frontierforge-mac-demo \
   --prompt "Once upon a time" \
   --tokens 80
 ```
 
-A checkpoint is a saved copy of the model's learned numbers. FrontierForge saves checkpoints inside the `checkpoints` folder.
+A checkpoint is a saved copy of the model's learned numbers. FrontierForge saves them in the `checkpoints` folder, in a folder named after the model, and uses the best one.
+
+### 4. See how training went
+
+```bash
+dotnet run --project src/FrontierForge -- report \
+  --run checkpoints/frontierforge-mac-demo
+```
+
+This writes `report.html` into that folder. Open it in a browser to see the model's error falling, and what it wrote at each stage.
+
+### If training is interrupted
+
+Carry on from where it stopped:
+
+```bash
+dotnet run --project src/FrontierForge -- train \
+  --config configs/mac-demo.json \
+  --resume checkpoints/frontierforge-mac-demo
+```
 
 ## Useful commands
 
@@ -184,18 +217,26 @@ After training, run:
 
 ```bash
 dotnet run --project src/FrontierForge -- serve \
-  --config configs/mac-demo.json \
-  --checkpoint checkpoints/frontierforge-mac-demo-step-0000000600.dat \
-  --url http://localhost:5050/
+  --model checkpoints/frontierforge-mac-demo
 ```
 
-Check that it is alive by opening this address in a browser:
+Then open this address in a browser:
 
 ```text
-http://localhost:5050/health
+http://localhost:5050
 ```
 
-The server is only a basic local example. Do not put it on the public internet until you add passwords, usage limits, safety checks, and other security protections.
+Keep the server on your own computer. If it has to be reachable by anything else, start it with `--api-key` and a long random key.
+
+### Score the model on some text
+
+```bash
+dotnet run --project src/FrontierForge -- evaluate \
+  --model checkpoints/frontierforge-mac-demo \
+  --input data/raw
+```
+
+Lower is better. Text the model has seen scores much better than text it has not.
 
 ## Make the model a little better
 
@@ -220,6 +261,7 @@ The `configs` folder contains these examples:
 | File | What it is for |
 |---|---|
 | `mac-demo.json` | The easiest first test on a Mac |
+| `shakespeare.json` | A model that writes like the plays, in about half an hour |
 | `tiny.json` | A larger learning project |
 | `124m.json` | A much larger experiment |
 | `7b.json` | A cluster-sized design |
@@ -270,6 +312,10 @@ Run the same command again with:
 
 That does not mean the program is broken. A model trained from nothing needs a great deal of good training text and computing time. The tiny demo is mainly there to prove that all the parts work.
 
-### I cannot find my checkpoint
+### I cannot find my model
 
-Look inside the `checkpoints` folder. Use the newest `.dat` file whose name matches your model.
+Look inside the `checkpoints` folder for a folder named after your model, and pass that folder to `--model`.
+
+### It says to run prepare first
+
+Training reads prepared data, not your text files. Run the `prepare` command again with the same config, then train.

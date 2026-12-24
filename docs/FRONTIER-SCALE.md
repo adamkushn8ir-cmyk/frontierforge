@@ -1,3 +1,5 @@
+[← Back](../README.md)
+
 # Frontier-scale migration guide
 
 This repository deliberately separates a working C# transformer trainer from claims about frontier-scale performance. The model definition and data pipeline can describe large dense models, but the included shared-filesystem gradient reducer is a correctness transport, not a high-performance cluster backend.
@@ -17,6 +19,7 @@ Each process:
 5. Averages gradients through `IGradientReducer`.
 6. Applies the same AdamW update on each rank.
 7. Lets rank zero write checkpoints.
+8. Writes a fingerprint of its final weights and fails if another rank's differs.
 
 The included `FileSystemGradientReducer` is useful for small integration tests because it has no native distributed dependency. It serializes every gradient to shared storage, so its communication cost and storage traffic make it unsuitable for a serious training run.
 
@@ -42,7 +45,7 @@ Partition transformer blocks into stages, schedule micro-batches across the stag
 
 ### Precision and kernels
 
-Add BF16 or FP8 autocasting, loss scaling where required, fused optimizer kernels, fused normalization/MLP kernels, activation checkpointing, flash-style attention, sequence packing, and KV-cached inference.
+Add BF16 or FP8 autocasting, loss scaling where required, fused optimizer kernels, fused normalization/MLP kernels, activation checkpointing, flash-style attention and sequence packing. Inference already keeps a key-value cache per layer.
 
 ### Data and checkpoint services
 
@@ -60,7 +63,7 @@ A production deployment also needs:
 
 ## Memory implications of the included profiles
 
-The `405b` profile estimates approximately 406.16 billion parameters. Its BF16 weights alone are about 756.52 GiB, while the project's rough unsharded Adam training-state estimate is about 5.91 TiB before activations, temporary workspaces, and communication buffers. Code cannot manufacture that memory or compute; the configured topology and physical cluster must provide it.
+The `405b` profile estimates approximately 406.39 billion parameters. Its BF16 weights alone are about 756.95 GiB, while the project's rough unsharded Adam training-state estimate is about 5.91 TiB before activations, temporary workspaces, and communication buffers. Code cannot manufacture that memory or compute; the configured topology and physical cluster must provide it.
 
 ## Suggested implementation sequence
 

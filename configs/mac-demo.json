@@ -10,6 +10,9 @@
     "dropout": 0.0,
     "tieEmbeddings": true
   },
+  "tokenizer": {
+    "kind": "bytes"
+  },
   "training": {
     "device": "auto",
     "seed": 1337,
@@ -24,17 +27,20 @@
     "logEvery": 100,
     "saveEvery": 300,
     "checkpointDirectory": "checkpoints",
-    "resumeCheckpoint": null
+    "samplePrompt": "Once upon a time",
+    "sampleTokens": 80,
+    "evaluateEvery": 100
   },
   "data": {
-    "shardDirectory": "data/shards",
+    "shardDirectory": "data/shards/mac-demo",
     "tokensPerShard": 100000,
     "extensions": [
       ".txt",
       ".md",
       ".jsonl",
       ".csv"
-    ]
+    ],
+    "validationFraction": 0.1
   },
   "cluster": {
     "backend": "none",
