@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
 <title>FrontierForge</title>
 <style>
 /*! house.css */
@@ -15,6 +16,23 @@ body { min-height: 100vh; }
   #sheet:empty::before { content: attr(data-placeholder); color: var(--text-muted); }
   #sheet:focus { border-color: var(--line-strong); }
   .written { color: var(--accent); background: linear-gradient(var(--accent-wash), var(--accent-wash)) no-repeat 0 88% / 100% 0.5em; }
+  /* Inside view: every piece is its own span, brighter the surer the model was. */
+  .inside .written { background: none; }
+  .w { color: color-mix(in srgb, var(--accent) calc(var(--sure) * 100%), var(--text-muted)); border-radius: 4px; cursor: pointer; }
+  .w:hover, .w.open { outline: 1px solid var(--accent); outline-offset: 1px; }
+  .lit { background: rgba(193, 255, 114, var(--share)); border-radius: 4px; }
+  #rivals { position: absolute; z-index: 5; width: 236px; padding: 12px; display: grid; gap: 4px; background: var(--surface-2); }
+  #rivals[hidden] { display: none; }
+  #rivals .hs-kicker { margin-bottom: 6px; }
+  #rivals button { all: unset; display: grid; grid-template-columns: 1fr 44px; gap: 4px 10px; align-items: baseline; padding: 6px 8px; border-radius: var(--radius-sm); cursor: pointer; font: 500 15px/1.2 var(--font-sans); }
+  #rivals button:hover { background: var(--surface-3); }
+  #rivals button[disabled] { cursor: default; background: var(--surface-3); color: var(--accent); }
+  #hint { display: grid; gap: 6px; }
+  #rivals button b { font: 500 12px var(--font-mono); color: var(--text-secondary); text-align: right; }
+  #rivals button i { grid-column: 1 / -1; height: 3px; border-radius: var(--radius-pill); background: var(--accent); min-width: 2px; }
+  #rivals .gap { color: var(--text-muted); }
+  label.check { display: flex; grid-template-columns: none; align-items: center; gap: 10px; cursor: pointer; color: var(--text-secondary); font: 500 14px var(--font-sans); }
+  label.check input { accent-color: var(--accent); width: 16px; height: 16px; margin: 0; }
   .writing::after { content: ""; display: inline-block; width: 2px; height: 1em; margin-left: 1px; vertical-align: -0.12em; background: var(--accent); animation: blink 1s steps(2) infinite; }
   @keyframes blink { 50% { opacity: 0; } }
   aside { display: flex; flex-direction: column; gap: 22px; }
@@ -45,33 +63,119 @@ body { min-height: 100vh; }
   <aside>
     <label class="hs-kicker"><span>Length <output id="lengthValue"></output></span><input id="length" type="range" min="20" max="600" step="10" value="160" aria-label="Length in tokens"></label>
     <label class="hs-kicker"><span>Risk <output id="riskValue"></output></span><input id="risk" type="range" min="0" max="1.5" step="0.05" value="0.8" aria-label="Risk, also called temperature"></label>
+    <label class="check"><input id="inside" type="checkbox" checked>See inside</label>
     <label class="hs-kicker" id="keyRow" hidden>API key<input id="key" type="password" autocomplete="off"></label>
     <div class="actions">
       <button class="hs-btn hs-btn--primary" id="go">Continue</button>
       <button class="hs-btn" id="clear">Clear</button>
     </div>
     <div class="hs-kicker" id="status" role="status"></div>
+    <div class="hs-kicker" id="hint"><span>Brighter = surer</span><span>Click a piece to change it</span></div>
   </aside>
 </div>
+<div id="rivals" class="hs-block" hidden></div>
 <script>
 const $ = id => document.getElementById(id);
-const sheet = $('sheet'), go = $('go'), status = $('status');
+const sheet = $('sheet'), go = $('go'), status = $('status'), rivals = $('rivals');
 let stopper = null;
+// With the inside view on: every piece on the sheet by its place in the text, and what the model
+// was weighing up when it wrote each one.
+let places = [], seen = new Map(), open = null;
 
 const show = () => { $('lengthValue').textContent = $('length').value; $('riskValue').textContent = (+$('risk').value).toFixed(2); };
 $('length').oninput = $('risk').oninput = show; show();
 const headers = () => Object.assign({ 'Content-Type': 'application/json' }, $('key').value ? { Authorization: 'Bearer ' + $('key').value } : {});
 const say = (text, error) => { status.textContent = text; status.className = error ? 'error' : ''; };
+const percent = p => p >= 0.995 ? '100%' : p < 0.01 ? '<1%' : Math.round(p * 100) + '%';
+// A piece that is only a space or a line break has nothing to see, so it is spelled out.
+const visible = text => text === '' ? '(nothing)' : text.replace(/\n/g, '⏎').replace(/ /g, '␣');
 
 fetch('/health').then(r => r.json()).then(h => { $('model').textContent = h.model; document.title = h.model + ' · FrontierForge'; });
 
-$('clear').onclick = () => { sheet.textContent = ''; say(''); sheet.focus(); };
+$('clear').onclick = () => { closeRivals(); sheet.textContent = ''; places = []; seen.clear(); say(''); sheet.focus(); };
+$('inside').onchange = () => { $('hint').hidden = !$('inside').checked; };
 
-go.onclick = async () => {
-  if (stopper) { stopper.abort(); return; }
-  const prompt = sheet.innerText;
+function closeRivals() {
+  if (open) open.classList.remove('open');
+  open = null; rivals.hidden = true; dim();
+}
+
+function dim() { for (const lit of sheet.querySelectorAll('.lit')) { lit.classList.remove('lit'); lit.style.removeProperty('--share'); } }
+
+// Lights the earlier pieces the model was looking at when it wrote this one.
+function light(span) {
+  dim();
+  const step = seen.get(span);
+  if (!step) return;
+  for (const [position, share] of step.looked) {
+    const looked = places[position];
+    if (!looked || looked === span) continue;
+    looked.classList.add('lit');
+    looked.style.setProperty('--share', Math.min(0.85, 0.12 + share * 1.6).toFixed(2));
+  }
+}
+
+sheet.addEventListener('mouseover', event => { if (!open) { const span = event.target.closest('.w'); if (span) light(span); } });
+sheet.addEventListener('mouseout', event => { if (!open && event.target.closest('.w')) dim(); });
+
+sheet.addEventListener('click', event => {
+  const span = event.target.closest('.w');
+  if (!span || stopper || !seen.has(span)) return;
+  closeRivals();
+  const step = seen.get(span);
+  open = span; span.classList.add('open'); light(span);
+  // Likeliest first, with the one it wrote in its place among them.
+  const listed = (step.others.some(([text]) => text === step.text) ? step.others : [...step.others, [step.text, step.p]]).slice().sort((a, b) => b[1] - a[1]);
+  rivals.innerHTML = '<div class="hs-kicker">It could have written</div>';
+  for (const [text, p] of listed) {
+    const row = rivals.appendChild(document.createElement('button'));
+    const label = row.appendChild(document.createElement('span'));
+    label.textContent = visible(text);
+    if (!text.trim()) label.className = 'gap';
+    row.appendChild(document.createElement('b')).textContent = percent(p);
+    row.appendChild(document.createElement('i')).style.width = Math.max(1, p * 100) + '%';
+    if (text === step.text) row.disabled = true;
+    else row.onclick = () => rewrite(span, text);
+  }
+  const box = span.getBoundingClientRect();
+  rivals.hidden = false;
+  rivals.style.left = Math.max(8, Math.min(box.left + scrollX, innerWidth - 252)) + 'px';
+  // Below the piece, or above it when there is no room below.
+  const below = box.bottom + 8 + rivals.offsetHeight <= innerHeight || box.top - 8 - rivals.offsetHeight < 0;
+  rivals.style.top = (below ? box.bottom + 8 : box.top - 8 - rivals.offsetHeight) + scrollY + 'px';
+});
+
+document.addEventListener('click', event => { if (open && !event.target.closest('#rivals') && !event.target.closest('.w')) closeRivals(); });
+document.addEventListener('keydown', event => { if (event.key === 'Escape') closeRivals(); });
+
+// Takes the story another way: everything before the piece is kept, the piece is swapped for the
+// one that was picked, and the model carries on from there.
+function rewrite(span, text) {
+  let before = '';
+  for (let node = sheet.firstChild; node; node = node.nextSibling) {
+    if (node === span || node.contains(span)) {
+      for (let piece = node.firstChild; piece && piece !== span; piece = piece.nextSibling) before += piece.textContent;
+      break;
+    }
+    before += node.textContent;
+  }
+  closeRivals();
+  write(before + text);
+}
+
+function piece(text, className) {
+  const span = document.createElement('span');
+  span.textContent = text;
+  if (className) span.className = className;
+  return span;
+}
+
+async function write(prompt) {
+  const inside = $('inside').checked;
+  closeRivals(); places = []; seen.clear();
   // What the model wrote last time becomes ordinary text, so only the newest writing is marked.
   sheet.textContent = prompt;
+  sheet.classList.toggle('inside', inside);
   const written = sheet.appendChild(document.createElement('span'));
   written.className = 'written writing';
   stopper = new AbortController();
@@ -81,7 +185,7 @@ go.onclick = async () => {
   try {
     const response = await fetch('/v1/completions', {
       method: 'POST', headers: headers(), signal: stopper.signal,
-      body: JSON.stringify({ prompt, max_tokens: +$('length').value, temperature: +$('risk').value, stream: true }),
+      body: JSON.stringify({ prompt, max_tokens: +$('length').value, temperature: +$('risk').value, stream: true, inside }),
     });
     if (response.status === 401) { $('keyRow').hidden = false; $('key').focus(); throw new Error('API key needed'); }
     if (!response.ok) throw new Error((await response.json()).error.message);
@@ -95,8 +199,11 @@ go.onclick = async () => {
       for (const event of events) {
         const data = event.replace(/^data: /, '');
         if (data === '[DONE]') continue;
-        const text = JSON.parse(data).choices[0].text;
-        if (text) { written.append(text); tokens++; window.scrollTo(0, document.body.scrollHeight); }
+        const choice = JSON.parse(data).choices[0];
+        if (choice.inside) add(choice.text, choice.inside, prompt, written);
+        else if (choice.text) written.append(choice.text);
+        tokens += choice.inside ? choice.inside.tokens.length : choice.text ? 1 : 0;
+        if (choice.text) window.scrollTo(0, document.body.scrollHeight);
       }
     }
     const seconds = (performance.now() - started) / 1000;
@@ -108,6 +215,41 @@ go.onclick = async () => {
     if (!written.textContent) written.remove();
     stopper = null; go.textContent = 'Continue'; go.classList.remove('stop');
   }
+}
+
+// Puts one run of new text on the sheet as a span per piece, and remembers what came with each.
+function add(text, inside, prompt, written) {
+  if (inside.prompt) {
+    // The prompt is cut into the same pieces the model saw, so that they can be lit up later. If
+    // they do not add up to exactly what was typed, it is left as it is.
+    const whole = inside.prompt.join('');
+    if (whole === prompt || whole === '') {
+      const fragment = document.createDocumentFragment();
+      inside.prompt.forEach((text, position) => { places[position] = fragment.appendChild(piece(text)); });
+      if (whole === '') fragment.append(prompt);
+      sheet.replaceChildren(fragment, written);
+    } else {
+      places.length = inside.prompt.length;
+    }
+  }
+  const steps = inside.tokens;
+  if (!steps.length) { if (text) written.append(text); return; }
+  // Usually each piece is exactly its own text. When a character is split across pieces, the text
+  // arrives late and is shown as one span for all of them.
+  const each = steps.map(step => step.text).join('') === text;
+  const spans = each ? steps.map(step => piece(step.text, 'w')) : [piece(text, 'w')];
+  steps.forEach((step, index) => {
+    const span = each ? spans[index] : spans[0];
+    span.style.setProperty('--sure', Math.sqrt(step.p).toFixed(3));
+    places[step.position] = span;
+    seen.set(span, step);
+  });
+  written.append(...spans);
+}
+
+go.onclick = () => {
+  if (stopper) { stopper.abort(); return; }
+  write(sheet.innerText);
 };
 </script>
 </body>

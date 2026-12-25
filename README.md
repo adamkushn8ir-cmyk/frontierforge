@@ -4,9 +4,11 @@
 
 **Train your own language model from nothing, on your own text, then use it like any other. Written in C#.**
 
-<img src="docs/images/writing.webp" alt="Typing ROMEO: into the FrontierForge page and pressing Continue. The model writes a speech for Romeo, then lines for Sicinius, 200 pieces in under half a second" width="100%">
+<img src="docs/images/writing.webp" alt="Typing ROMEO: into the FrontierForge page and pressing Continue. The model writes a speech, each piece of it brighter or dimmer. Hovering a piece lights up the earlier pieces the model was looking at. Clicking the word was shows it nearly wrote is instead, at 29 percent. Picking is rewrites the rest of the play from there" width="100%">
 
 That is a model with 1.9 million parameters, writing in the browser. It started as random numbers, read one megabyte of Shakespeare for 40 minutes on two CPU cores, and learned what a play looks like: a name in capitals, a colon, lines of about the right length.
+
+And you can see inside it. Every piece it writes is brighter the surer it was. Hover one and the earlier pieces it was looking at light up. Click one to see what it nearly wrote instead, pick a different one, and the play goes another way from there.
 
 It is not good writing. But nothing here is borrowed: there is no pretrained model and no call to anyone's API. Every part, from cutting text into tokens to serving the result, is in this repository and is tested.
 
@@ -38,7 +40,31 @@ reply = client.chat.completions.create(
 print(reply.choices[0].message.content)
 ```
 
-This was checked against the real `openai` Python package: listing models, completions, chat, and streaming for both.
+Ask for `logprobs` and you get the model's probabilities for each token and its rivals, in the shape OpenAI's tools expect:
+
+```python
+reply = client.chat.completions.create(
+    model="shakespeare", messages=[{"role": "user", "content": "ROMEO:"}],
+    max_tokens=6, logprobs=True, top_logprobs=3,
+)
+for token in reply.choices[0].logprobs.content:
+    print(repr(token.token), [other.token for other in token.top_logprobs])
+```
+
+This was checked against the real `openai` Python package: listing models, completions, chat, streaming for both, and logprobs for all three.
+
+## See what it was thinking
+
+<img src="docs/images/inside.webp" alt="The page with one word, was, picked out. A list under it shows what the model could have written there: is at 29 percent, be at 15, we at 7, was at 5, which is the one it wrote. Earlier words in the line are lit to show where it was looking" width="100%">
+
+A language model never writes a word. It gives every possible next piece a probability, and something else picks one. Most tools throw that away. This page keeps it:
+
+- **Brighter is surer.** After "ROMEO:" a new line is all but certain, at 99.95%. The first word of the speech could be almost anything.
+- **Click a piece** to see the others it was weighing up, likeliest first. Above, it wrote "was" when it thought "is" nearly six times more likely. That is what the Risk slider does: it lets a long shot through now and then.
+- **Pick a different one** and everything after it is written again from there.
+- **Hover a piece** and the earlier pieces it was looking at light up. That is the model's attention, averaged over its layers. It shows what fed into the choice. It does not show why.
+
+The numbers are the model's own, before Risk or anything else touched them, and watching changes nothing about what gets written. Both are tested.
 
 ## Train it on your own writing
 
@@ -87,7 +113,8 @@ flowchart LR
 | Resuming | A run that is stopped and resumed ends with exactly the weights it would have had | [`TokenDataset.cs`](src/FrontierForge/Data/TokenDataset.cs) |
 | Writing | Temperature, top-k, top-p, stop sequences, and a seed for repeatable output | [`TextGenerator.cs`](src/FrontierForge/Inference/TextGenerator.cs) |
 | Cache | Each layer keeps what it worked out, so a new token costs one position of work | [`Transformer.cs`](src/FrontierForge/Model/Transformer.cs) |
-| Server | OpenAI's completions and chat interface, streaming, and the page above | [`OpenAiServer.cs`](src/FrontierForge/Serving/OpenAiServer.cs) |
+| Inside view | For every token: how sure the model was, what else it nearly wrote, and where it was looking | [`Sampler.cs`](src/FrontierForge/Inference/Sampler.cs) |
+| Server | OpenAI's completions and chat interface, streaming, logprobs, and the page above | [`OpenAiServer.cs`](src/FrontierForge/Serving/OpenAiServer.cs) |
 | Report | One HTML page per run: the curves and what the model wrote along the way | [`RunReport.cs`](src/FrontierForge/Reporting/RunReport.cs) |
 | Several processes | Copies of the model train together and average what they learn | [`GradientReducer.cs`](src/FrontierForge/Training/GradientReducer.cs) |
 
@@ -102,8 +129,9 @@ On the two CPU cores it was trained on:
 | Parameters | 1,869,504 |
 | Size on disk | 7.5 MB |
 | Training speed | about 8,000 tokens a second |
-| Writing speed | 530 to 580 tokens a second |
-| Writing speed without the cache | about 150 tokens a second |
+| Writing speed | 510 to 730 tokens a second |
+| Writing speed while being watched | the same, within the noise |
+| Writing speed without the cache | 150 to 180 tokens a second |
 | Error on unseen text | 2.19 bits per byte |
 
 ```bash
@@ -135,7 +163,7 @@ Sizes are at 16 bits a number, which is how large models are stored. Only the fi
 dotnet test
 ```
 
-The 64 tests go after the things that are easy to get quietly wrong:
+The 81 tests go after the things that are easy to get quietly wrong:
 
 - the model cannot see the words it is being asked to predict
 - the cache gives the same scores as working everything out again
@@ -144,6 +172,9 @@ The 64 tests go after the things that are easy to get quietly wrong:
 - the held-back text never reaches training, not even through the tokenizer
 - two processes training together end with identical weights
 - streamed pieces add up to exactly the unstreamed text
+- the probabilities reported are the model's own, whatever the settings then did
+- where it looked always adds up to one and never points forwards
+- watching writes exactly the same text as not watching
 - a trained model still knows its text after being saved and loaded
 
 ## Worth knowing

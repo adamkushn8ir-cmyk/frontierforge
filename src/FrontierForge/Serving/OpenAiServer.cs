@@ -116,6 +116,17 @@ public sealed class OpenAiServer(TextGenerator generator, string modelName, stri
         if (request.ValueKind != JsonValueKind.Object) throw new ApiException(400, "invalid_request_error", "The request body must be a JSON object.");
 
         var prompt = chat ? ChatPrompt(request) : TextPrompt(request);
+
+        // OpenAI asks for these two ways: chat takes "logprobs": true and a count in "top_logprobs",
+        // the older completions call takes the count itself in "logprobs".
+        int? reported = chat
+            ? Flag(request, "logprobs") ? Number(request, "top_logprobs") ?? 0 : null
+            : Number(request, "logprobs");
+        if (reported is < 0 or > GenerationOptions.MaximumAlternatives)
+            throw new ApiException(400, "invalid_request_error", $"{(chat ? "top_logprobs" : "logprobs")} must be between 0 and {GenerationOptions.MaximumAlternatives}.");
+        // Not part of OpenAI's interface: everything the page needs to show the model at work.
+        var inside = Flag(request, "inside");
+
         var options = new GenerationOptions
         {
             MaxNewTokens = Number(request, "max_completion_tokens") ?? Number(request, "max_tokens") ?? 200,
@@ -124,6 +135,9 @@ public sealed class OpenAiServer(TextGenerator generator, string modelName, stri
             TopK = Number(request, "top_k") ?? 50,
             Seed = Number(request, "seed"),
             Stop = Strings(request, "stop"),
+            // One is the least that makes the model report how likely its own choice was.
+            Alternatives = Math.Max(reported is null ? 0 : Math.Max(reported.Value, 1), inside ? InsideAlternatives : 0),
+            Attention = inside,
         };
         options.Validate();
         var stream = request.TryGetProperty("stream", out var streaming) && streaming.ValueKind == JsonValueKind.True;
@@ -135,12 +149,27 @@ public sealed class OpenAiServer(TextGenerator generator, string modelName, stri
         try
         {
             var run = generator.Start(prompt, options, cancellation);
+            var offset = prompt.Length;
+
+            // What goes beside a run of text: OpenAI's logprobs if they were asked for, and the page's extras.
+            void Describe(Dictionary<string, object?> choice, IReadOnlyList<TokenStep> steps, bool first)
+            {
+                if (reported is { } top) choice["logprobs"] = chat ? ChatLogprobs(steps, top) : TextLogprobs(steps, top, ref offset);
+                if (!inside) return;
+                var seen = new Dictionary<string, object?> { ["tokens"] = steps.Select(Inside).ToArray() };
+                if (first) seen["prompt"] = run.PromptPieces;
+                choice["inside"] = seen;
+            }
+
             if (!stream)
             {
-                var text = string.Concat(run.Pieces);
-                object choice = chat
-                    ? new { index = 0, message = new { role = "assistant", content = text }, finish_reason = run.FinishReason }
-                    : new { index = 0, text, finish_reason = run.FinishReason };
+                var written = run.Written.ToList();
+                var text = string.Concat(written.Select(piece => piece.Text));
+                var choice = new Dictionary<string, object?> { ["index"] = 0 };
+                if (chat) choice["message"] = new { role = "assistant", content = text };
+                else choice["text"] = text;
+                Describe(choice, [.. written.SelectMany(piece => piece.Steps)], first: true);
+                choice["finish_reason"] = run.FinishReason;
                 await WriteJsonAsync(context.Response, 200, new { id, @object = kind, created, model = modelName, choices = new[] { choice }, usage = Usage(run) }, cancellation);
                 return;
             }
@@ -151,16 +180,26 @@ public sealed class OpenAiServer(TextGenerator generator, string modelName, stri
             response.ContentType = "text/event-stream; charset=utf-8";
             response.Headers["Cache-Control"] = "no-cache";
             response.SendChunked = true;
-            if (chat) await SendAsync(new { index = 0, delta = new { role = "assistant", content = "" } });
-            foreach (var piece in run.Pieces)
+            if (chat) await SendAsync(new Dictionary<string, object?> { ["index"] = 0, ["delta"] = new { role = "assistant", content = "" } });
+            var firstPiece = true;
+            foreach (var piece in run.Written)
             {
-                await SendAsync(chat ? new { index = 0, delta = new { content = piece } } : (object)new { index = 0, text = piece });
+                var choice = new Dictionary<string, object?> { ["index"] = 0 };
+                if (chat) choice["delta"] = new { content = piece.Text };
+                else choice["text"] = piece.Text;
+                Describe(choice, piece.Steps, firstPiece);
+                firstPiece = false;
+                await SendAsync(choice);
             }
-            await SendAsync(chat ? new { index = 0, delta = new { }, finish_reason = run.FinishReason } : (object)new { index = 0, text = "", finish_reason = run.FinishReason });
+            var last = new Dictionary<string, object?> { ["index"] = 0 };
+            if (chat) last["delta"] = new { };
+            else last["text"] = "";
+            last["finish_reason"] = run.FinishReason;
+            await SendAsync(last);
             await response.OutputStream.WriteAsync("data: [DONE]\n\n"u8.ToArray(), cancellation);
             response.Close();
 
-            async Task SendAsync(object choice)
+            async Task SendAsync(Dictionary<string, object?> choice)
             {
                 var chunk = new { id, @object = chat ? "chat.completion.chunk" : kind, created, model = modelName, choices = new[] { choice } };
                 await response.OutputStream.WriteAsync(Encoding.UTF8.GetBytes($"data: {JsonSerializer.Serialize(chunk, Json)}\n\n"), cancellation);
@@ -172,6 +211,59 @@ public sealed class OpenAiServer(TextGenerator generator, string modelName, stri
             _oneAtATime.Release();
         }
     }
+
+    /// <summary>How many rival tokens the page is given for each one written.</summary>
+    private const int InsideAlternatives = 6;
+
+    /// <summary>OpenAI gives the logarithm of a probability, and -9999 for one that is as good as nothing.</summary>
+    private static double Log(double probability) => probability > 0 ? Math.Max(Math.Log(probability), -9999) : -9999;
+
+    private int[] Bytes(int token) => [.. generator.Tokenizer.BytesOf(token).ToArray().Select(value => (int)value)];
+
+    private object ChatLogprobs(IReadOnlyList<TokenStep> steps, int top) => new
+    {
+        content = steps.Select(step => new
+        {
+            token = step.Text,
+            logprob = Log(step.Probability),
+            bytes = Bytes(step.Token),
+            top_logprobs = step.Alternatives.Take(top).Select(other => new { token = other.Text, logprob = Log(other.Probability), bytes = Bytes(other.Token) }).ToArray(),
+        }).ToArray(),
+    };
+
+    /// <param name="offset">Where the next token starts, counted in characters from the start of the prompt.</param>
+    private static object TextLogprobs(IReadOnlyList<TokenStep> steps, int top, ref int offset)
+    {
+        var offsets = new int[steps.Count];
+        var rivals = new Dictionary<string, double>[steps.Count];
+        for (var index = 0; index < steps.Count; index++)
+        {
+            offsets[index] = offset;
+            offset += steps[index].Text.Length;
+            rivals[index] = [];
+            // Two tokens can read the same when one is half a character. The likelier is kept.
+            foreach (var other in steps[index].Alternatives.Take(top)) rivals[index].TryAdd(other.Text, Log(other.Probability));
+        }
+        return new
+        {
+            tokens = steps.Select(step => step.Text).ToArray(),
+            token_logprobs = steps.Select(step => Log(step.Probability)).ToArray(),
+            top_logprobs = rivals,
+            text_offset = offsets,
+        };
+    }
+
+    private static object Inside(TokenStep step) => new
+    {
+        text = step.Text,
+        p = Math.Round(step.Probability, 4),
+        position = step.Position,
+        others = step.Alternatives.Select(other => new object[] { other.Text, Math.Round(other.Probability, 4) }).ToArray(),
+        looked = step.Looked.Select(look => new object[] { look.Position, Math.Round(look.Share, 3) }).ToArray(),
+    };
+
+    private static bool Flag(JsonElement request, string name) =>
+        request.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.True;
 
     private static object Usage(GenerationRun run) =>
         new { prompt_tokens = run.PromptTokens, completion_tokens = run.CompletionTokens, total_tokens = run.PromptTokens + run.CompletionTokens };

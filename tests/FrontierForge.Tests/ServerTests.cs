@@ -135,4 +135,87 @@ public sealed class ServerTests : IAsyncLifetime
         Assert.DoesNotContain("/*! house.css */", html);
         Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
     }
+
+    [Fact]
+    public async Task AChat_AskedForLogprobs_GetsThemInOpenAisShape()
+    {
+        var response = await _client.PostAsJsonAsync("v1/chat/completions", new
+        {
+            messages = new[] { new { role = "user", content = "abc" } }, max_tokens = 10, seed = 4, logprobs = true, top_logprobs = 3,
+        });
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        var content = body.GetProperty("choices")[0].GetProperty("logprobs").GetProperty("content");
+        Assert.Equal(10, content.GetArrayLength());
+        Assert.All(content.EnumerateArray(), token =>
+        {
+            Assert.True(token.GetProperty("logprob").GetDouble() <= 0);
+            Assert.Equal(JsonValueKind.String, token.GetProperty("token").ValueKind);
+            Assert.Equal(1, token.GetProperty("bytes").GetArrayLength());
+            Assert.Equal(3, token.GetProperty("top_logprobs").GetArrayLength());
+            Assert.True(token.GetProperty("top_logprobs")[0].GetProperty("logprob").GetDouble() >= token.GetProperty("top_logprobs")[2].GetProperty("logprob").GetDouble());
+        });
+        Assert.False(body.GetProperty("choices")[0].TryGetProperty("inside", out _));
+    }
+
+    [Fact]
+    public async Task ACompletion_AskedForLogprobs_GetsTheOlderShape_WithOffsetsCountedFromThePrompt()
+    {
+        var response = await _client.PostAsJsonAsync("v1/completions", new { prompt = "abc", max_tokens = 8, seed = 4, logprobs = 2 });
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        var logprobs = body.GetProperty("choices")[0].GetProperty("logprobs");
+        Assert.Equal(8, logprobs.GetProperty("tokens").GetArrayLength());
+        Assert.Equal(8, logprobs.GetProperty("token_logprobs").GetArrayLength());
+        Assert.Equal(8, logprobs.GetProperty("top_logprobs").GetArrayLength());
+        Assert.Equal(3, logprobs.GetProperty("text_offset")[0].GetInt32());
+        Assert.All(logprobs.GetProperty("top_logprobs").EnumerateArray(), rivals => Assert.InRange(rivals.EnumerateObject().Count(), 1, 2));
+    }
+
+    [Fact]
+    public async Task WithoutBeingAsked_NothingExtraIsSent()
+    {
+        var body = await (await _client.PostAsJsonAsync("v1/completions", Completion())).Content.ReadFromJsonAsync<JsonElement>();
+        var chat = await (await _client.PostAsJsonAsync("v1/chat/completions", new { messages = new[] { new { role = "user", content = "abc" } }, max_tokens = 4, top_logprobs = 3 })).Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.False(body.GetProperty("choices")[0].TryGetProperty("logprobs", out _));
+        Assert.False(body.GetProperty("choices")[0].TryGetProperty("inside", out _));
+        // top_logprobs means nothing unless logprobs is true, as with OpenAI.
+        Assert.False(chat.GetProperty("choices")[0].TryGetProperty("logprobs", out _));
+    }
+
+    [Fact]
+    public async Task TheInsideView_Streams_ThePromptsPiecesOnce_ThenEveryTokenWithItsRivalsAndWhereItLooked()
+    {
+        var response = await _client.PostAsJsonAsync("v1/completions", new { prompt = "abc", max_tokens = 24, temperature = 1.0, seed = 4, stream = true, inside = true });
+        var events = (await response.Content.ReadAsStringAsync()).Split("\n\n", StringSplitOptions.RemoveEmptyEntries)
+            .Select(line => line["data: ".Length..]).Where(data => data != "[DONE]")
+            .Select(data => JsonDocument.Parse(data).RootElement.GetProperty("choices")[0]).ToList();
+        var plain = await (await _client.PostAsJsonAsync("v1/completions", Completion())).Content.ReadFromJsonAsync<JsonElement>();
+
+        var seen = events.Where(choice => choice.TryGetProperty("inside", out _)).Select(choice => choice.GetProperty("inside")).ToList();
+        var tokens = seen.SelectMany(inside => inside.GetProperty("tokens").EnumerateArray()).ToList();
+
+        Assert.Equal(["a", "b", "c"], seen[0].GetProperty("prompt").EnumerateArray().Select(piece => piece.GetString()));
+        Assert.All(seen.Skip(1), inside => Assert.False(inside.TryGetProperty("prompt", out _)));
+        Assert.Equal(Enumerable.Range(3, 24), tokens.Select(token => token.GetProperty("position").GetInt32()));
+        Assert.All(tokens, token =>
+        {
+            Assert.InRange(token.GetProperty("p").GetDouble(), 0, 1);
+            Assert.Equal(6, token.GetProperty("others").GetArrayLength());
+            Assert.All(token.GetProperty("looked").EnumerateArray(), look => Assert.True(look[0].GetInt32() < token.GetProperty("position").GetInt32()));
+        });
+        // Watching changes nothing about what is written.
+        Assert.Equal(plain.GetProperty("choices")[0].GetProperty("text").GetString(), string.Concat(events.Select(choice => choice.GetProperty("text").GetString())));
+    }
+
+    [Fact]
+    public async Task TooManyRivals_IsRefusedWithTheReason()
+    {
+        var response = await _client.PostAsJsonAsync("v1/chat/completions", new { messages = new[] { new { role = "user", content = "abc" } }, logprobs = true, top_logprobs = 99 });
+        var body = await response.Content.ReadFromJsonAsync<JsonElement>();
+
+        Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+        Assert.Contains("top_logprobs must be between 0 and 20", body.GetProperty("error").GetProperty("message").GetString());
+    }
 }

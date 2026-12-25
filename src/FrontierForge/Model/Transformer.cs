@@ -158,6 +158,16 @@ public sealed class CausalSelfAttention : Module<Tensor, Tensor>
             attended = F.scaled_dot_product_attention(query, key, value, attn_mask: mask);
         }
 
+        if (cache is { Watching: true })
+        {
+            // Where the newest position looked: a share for itself and for each position before it,
+            // averaged over the heads. It can only look back, so no mask is needed.
+            var newest = query.narrow(2, time - 1, 1);
+            var scores = torch.matmul(newest, key.transpose(2, 3)) / Math.Sqrt(_config.HeadSize);
+            var shares = torch.softmax(scores, dim: -1).mean([1L]);
+            cache.Looked = shares[0, 0].cpu().to_type(ScalarType.Float32).data<float>().ToArray();
+        }
+
         attended = attended.transpose(1, 2).contiguous().view(batch, time, channels);
         return outputDropout.forward(outputProjection.forward(attended)).MoveToOuterDisposeScope();
     }
@@ -249,6 +259,32 @@ public sealed class KeyValueCache(int layers) : IDisposable
 
     public long Length { get; private set; }
 
+    /// <summary>
+    /// When on, every layer notes where the newest position looked. Off by default, because it is
+    /// extra work that only someone watching the model needs.
+    /// </summary>
+    public bool Watching
+    {
+        get => _layers[0].Watching;
+        set { foreach (var layer in _layers) layer.Watching = value; }
+    }
+
+    /// <summary>
+    /// How much of its attention the newest position gave to each position so far, itself included,
+    /// averaged over every layer and head. Adds up to 1. Empty unless <see cref="Watching"/> is on.
+    /// </summary>
+    public float[] Looked()
+    {
+        if (_layers[0].Looked is not { } first) return [];
+        var total = new float[first.Length];
+        foreach (var layer in _layers)
+        {
+            var looked = layer.Looked!;
+            for (var position = 0; position < total.Length; position++) total[position] += looked[position] / _layers.Length;
+        }
+        return total;
+    }
+
     internal Entry Layer(int index) => _layers[index];
     internal void Advance(long tokens) => Length += tokens;
 
@@ -264,6 +300,9 @@ public sealed class KeyValueCache(int layers) : IDisposable
     {
         private Tensor? _keys;
         private Tensor? _values;
+
+        internal bool Watching { get; set; }
+        internal float[]? Looked { get; set; }
 
         internal void Store(Tensor keys, Tensor values)
         {
@@ -285,6 +324,7 @@ public sealed class KeyValueCache(int layers) : IDisposable
             _keys?.Dispose();
             _values?.Dispose();
             _keys = _values = null;
+            Looked = null;
         }
     }
 }

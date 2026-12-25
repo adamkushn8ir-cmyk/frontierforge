@@ -203,20 +203,22 @@ internal static class Program
         var tokens = options.Int("tokens") ?? 200;
         var generator = new TextGenerator(bundle.Model, bundle.Tokenizer);
 
-        double Measure(bool useCache)
+        double Measure(bool useCache, bool watching = false)
         {
-            var settings = new GenerationOptions { MaxNewTokens = tokens, Seed = 1, UseCache = useCache };
+            var settings = new GenerationOptions { MaxNewTokens = tokens, Seed = 1, UseCache = useCache, Alternatives = watching ? 6 : 0, Attention = watching };
             generator.Generate("The", settings with { MaxNewTokens = 8 });
             var clock = Stopwatch.StartNew();
-            var written = generator.Generate("The", settings).CompletionTokens;
+            var written = generator.Start("The", settings).Written.Sum(piece => piece.Steps.Count);
             return written / clock.Elapsed.TotalSeconds;
         }
 
         var cached = Measure(useCache: true);
         var uncached = Measure(useCache: false);
+        var watched = Measure(useCache: true, watching: true);
         Console.WriteLine($"With the cache     {cached:N0} tokens a second");
         Console.WriteLine($"Without it         {uncached:N0} tokens a second");
         Console.WriteLine($"Speed-up           {cached / uncached:F1}x");
+        Console.WriteLine($"Being watched      {watched:N0} tokens a second (rivals and attention reported for every token)");
         return 0;
     }
 

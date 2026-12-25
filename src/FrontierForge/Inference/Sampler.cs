@@ -9,10 +9,31 @@ internal sealed class Sampler(GenerationOptions options, Tensor bannedTokens)
     private readonly Random _random = options.Seed is { } seed ? new Random(seed) : new Random();
 
     /// <param name="logits">One score per token in the vocabulary.</param>
-    public int Next(Tensor logits)
+    public int Next(Tensor logits) => Choose(logits).Token;
+
+    /// <summary>
+    /// Picks the next token, and reports how likely the model thought it and its rivals were. Those
+    /// probabilities are the model's own, at temperature 1 with nothing cut off, so they say what the
+    /// model believed and not what the settings then did with it.
+    /// </summary>
+    public Choice Choose(Tensor logits)
     {
         using var scope = torch.NewDisposeScope();
         logits = logits.index_fill(0, bannedTokens, float.NegativeInfinity);
+        var token = Pick(logits);
+        if (options.Alternatives == 0) return new Choice(token, double.NaN, []);
+
+        var believed = torch.softmax(logits.to_type(ScalarType.Float32), 0);
+        var (values, indices) = torch.topk(believed, Math.Min(options.Alternatives, (int)believed.size(0)));
+        var likeliest = values.cpu().data<float>().ToArray();
+        var tokens = indices.cpu().data<long>().ToArray();
+        var alternatives = new (int Token, double Probability)[tokens.Length];
+        for (var index = 0; index < tokens.Length; index++) alternatives[index] = ((int)tokens[index], likeliest[index]);
+        return new Choice(token, believed[token].item<float>(), alternatives);
+    }
+
+    private int Pick(Tensor logits)
+    {
         if (options.Temperature == 0) return (int)logits.argmax().item<long>();
 
         var vocabulary = (int)logits.size(0);
@@ -51,3 +72,6 @@ internal sealed class Sampler(GenerationOptions options, Tensor bannedTokens)
         return (int)tokens[count - 1];
     }
 }
+
+/// <param name="Probability">How likely the model thought the token was. Not worked out unless alternatives were asked for.</param>
+internal readonly record struct Choice(int Token, double Probability, (int Token, double Probability)[] Alternatives);

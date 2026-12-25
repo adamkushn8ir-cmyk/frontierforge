@@ -95,11 +95,25 @@ Writing token 100 the obvious way means running all 100 tokens through the model
 
 So each layer keeps what it worked out about the tokens so far, and a new token costs one position of work. `bench` measures the difference. A test checks the cached scores match the uncached ones.
 
+### Seeing inside
+
+The model never writes a token. It gives every possible next token a probability, and something else picks one. That is usually thrown away. Here it can be kept:
+
+- **How sure it was.** The probability it gave the token that was picked. These are the model's own numbers, before temperature or top-k touched them, so they say what the model believed and not what the settings did with it.
+- **What it nearly wrote.** The few tokens it thought likeliest. Pick a different one, carry on from there, and the text goes another way.
+- **Where it was looking.** Attention (section 3) is a set of shares: how much of each earlier token went into working out the next one. Each layer notes the shares for the newest position, and they are averaged over the layers and heads.
+
+The last of these needs care in reading. It shows which earlier tokens fed into the choice, not why the choice was made. A token can be looked at hard and change nothing.
+
+Watching costs a little speed and changes nothing about what is written. A test writes the same text with and without it, and another checks that the shares always add up to one and never point forwards.
+
 ## 7. Serving
 
 [`OpenAiServer.cs`](../src/FrontierForge/Serving/OpenAiServer.cs)
 
 `serve` puts the model behind the same web interface OpenAI's API uses, so anything written for that can talk to this by changing one address. It streams, so text appears as it is written. It also serves a page for trying the model in a browser.
+
+Ask for `logprobs` the way OpenAI's API takes them and the probabilities above come back in the shape its tools expect. The page asks for more than that interface has room for, with `"inside": true`.
 
 This is a model that continues text. It was not trained on conversations, so the chat endpoint lays the messages out as plain text and carries on from the end.
 
